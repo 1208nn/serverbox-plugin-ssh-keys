@@ -1,0 +1,28 @@
+[package]
+name = "shy-ssh-keys"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sbm_plugin_sdk = { git = "https://github.com/lollipopkit/ServerBox", tag = "v1.0.2304", package = "sbm_plugin_sdk" }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
+
+[profile.release.build-override]
+strip = false

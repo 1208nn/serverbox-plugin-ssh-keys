@@ -1,0 +1,40 @@
+{
+  "publisher": "shy",
+  "name": "ssh_keys",
+  "version": "0.1.0",
+  "api": 2,
+  "kind": "wasm",
+  "title": {
+    "en": "SSH Keys",
+    "zh": "SSH 密钥",
+    "zh-TW": "SSH 金鑰"
+  },
+  "description": {
+    "en": "Review, add, disable and remove the authorized_keys of the account ServerBox connects as.",
+    "zh": "查看、添加、禁用和删除当前账号的 authorized_keys。"
+  },
+  "glyph": "vpn_key",
+  "tone": "teal",
+  "permissions": [
+    "process",
+    "root"
+  ],
+  "keywords": [
+    "ssh",
+    "authorized_keys",
+    "keys",
+    "access"
+  ],
+  "os": [
+    "linux",
+    "macos",
+    "darwin",
+    "freebsd",
+    "bsd"
+  ],
+  "cardSlot": "card",
+  "hosts": [
+    "app",
+    "monitor"
+  ]
+}

@@ -1,0 +1,9 @@
+package shy:ssh-keys@0.1.0;
+
+world plugin {
+  import sbm:app/host@0.1.0;
+  import sbm:app/shell@0.1.0;
+  import sbm:app/root@0.1.0;
+  import sbm:app/store@0.1.0;
+  export sbm:app/ui@0.1.0;
+}
