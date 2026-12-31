@@ -10,8 +10,8 @@
     "zh-TW": "SSH 金鑰"
   },
   "description": {
-    "en": "Review, add, disable and remove the authorized_keys of the account ServerBox connects as.",
-    "zh": "查看、添加、禁用和删除当前账号的 authorized_keys。"
+    "en": "Review, add, disable and remove SSH authorized_keys for the login account or another local account.",
+    "zh": "查看、添加、禁用和删除当前账号或其他本地账号的 SSH authorized_keys。"
   },
   "glyph": "vpn_key",
   "tone": "teal",

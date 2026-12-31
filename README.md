@@ -1,17 +1,19 @@
 # SSH Keys — a ServerBox plugin
 
-Manage the `authorized_keys` of the account ServerBox connects as: list keys
-with their SHA256 fingerprints, add a pasted public key, disable a key without
-deleting it, and remove keys. Works in the ServerBox App (over SSH) and in
-ServerBox Monitor.
+Manage the `authorized_keys` of the account ServerBox connects as, or another
+local account via a sudo-confirmed root call: list keys with their SHA256
+fingerprints, add a pasted public key, disable a key without deleting it, and
+remove keys. Works in the ServerBox App (over SSH) and in ServerBox Monitor.
 
 ## Design
 
-- **Least privilege.** Only the `process` permission is requested. Every read
-  and write runs as the login user, so the plugin can never touch another
-  account's keys, and no sudo prompt ever appears.
+- **Least privilege.** The login account is read and written with `process`
+  only. Other accounts go through `root`, so the host asks for sudo confirmation
+  and the plugin never sees the password; usernames are checked against a
+  strict allowlist and the target file keeps its owner and mode.
 - **Lossless round-trip.** The file is parsed into lines locally; comments,
-  blank lines and unrecognised lines are written back byte for byte.
+  blank lines and unrecognised lines are kept unchanged (line endings are
+  written as LF).
 - **Disable = comment.** A disabled key is prefixed with `#sbm-off:`. `sshd`
   ignores `#` lines, so the key is inert, and re-enabling restores the original
   line exactly.

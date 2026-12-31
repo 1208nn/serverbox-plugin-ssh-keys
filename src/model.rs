@@ -4,7 +4,7 @@
 //! on the host as well as inside the `wasm32-wasip2` plugin.
 
 use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+use base64::engine::general_purpose::STANDARD_NO_PAD;
 use sha2::{Digest, Sha256};
 
 /// Marker used to park a key without deleting it. `sshd` ignores `#` lines, so
@@ -129,7 +129,7 @@ impl KeyFile {
             false => format!("{} {} {}", info.key_type, info.blob, info.comment),
         };
         self.lines.push(Line {
-            raw: raw.clone(),
+            raw,
             kind: Kind::Key,
             key: Some(info.clone()),
         });
@@ -159,7 +159,7 @@ pub fn parse_pasted_line(line: &str) -> Result<KeyInfo, AddError> {
         return Err(AddError::Empty);
     }
     match classify(text) {
-        (Kind::Key, Some(key)) => Ok(key),
+        (Kind::Key, Some(key)) if key.options.is_empty() => Ok(key),
         _ => Err(AddError::NotAKey),
     }
 }
@@ -189,13 +189,17 @@ fn parse_key(text: &str) -> Option<KeyInfo> {
     let type_at = tokens.iter().position(|t| is_key_type(t))?;
     let key_type = tokens[type_at].clone();
     let blob = tokens.get(type_at + 1)?.clone();
-    if !blob_matches_type(&blob, &key_type) {
+    let decoded = decode_blob(&blob)?;
+    // The blob starts with its own algorithm name, length-prefixed. Checking
+    // it rejects truncated copies and mismatched type/blob pairs.
+    let len = u32::from_be_bytes(decoded.get(..4)?.try_into().ok()?) as usize;
+    if len == 0 || len > decoded.len() - 4 || decoded[4..4 + len] != *key_type.as_bytes() {
         return None;
     }
     Some(KeyInfo {
-        fingerprint: fingerprint(&blob)?,
+        fingerprint: fingerprint_of(&decoded),
         options: tokens[..type_at].join(" "),
-        comment: tokens.get(type_at + 2..)?.join(" "),
+        comment: tokens[type_at + 2..].join(" "),
         key_type,
         blob,
     })
@@ -208,26 +212,14 @@ fn is_key_type(token: &str) -> bool {
         || token.starts_with("sk-ecdsa-")
 }
 
-/// The blob starts with its own algorithm name, length-prefixed. Verifying that
-/// catches truncated copies and mismatched type/blob pairs.
-fn blob_matches_type(blob: &str, key_type: &str) -> bool {
-    let Ok(decoded) = STANDARD.decode(blob.trim_end_matches('=')) else {
-        return false;
-    };
-    if decoded.len() < 4 {
-        return false;
-    }
-    let len = u32::from_be_bytes([decoded[0], decoded[1], decoded[2], decoded[3]]) as usize;
-    if len == 0 || len > decoded.len() - 4 {
-        return false;
-    }
-    decoded[4..4 + len] == *key_type.as_bytes()
+/// OpenSSH blobs use standard base64; accept them with or without padding.
+fn decode_blob(blob: &str) -> Option<Vec<u8>> {
+    STANDARD_NO_PAD.decode(blob.trim_end_matches('=')).ok()
 }
 
-pub fn fingerprint(blob: &str) -> Option<String> {
-    let decoded = STANDARD.decode(blob.trim_end_matches('=')).ok()?;
-    let digest = Sha256::digest(&decoded);
-    Some(format!("SHA256:{}", STANDARD_NO_PAD.encode(digest)))
+fn fingerprint_of(decoded: &[u8]) -> String {
+    let digest = Sha256::digest(decoded);
+    format!("SHA256:{}", STANDARD_NO_PAD.encode(digest))
 }
 
 /// Splits an `authorized_keys` line on whitespace while honouring the quoting
@@ -305,11 +297,34 @@ mod tests {
 
     #[test]
     fn round_trips_untouched_lines_exactly() {
-        let text = format!("# keep me\n\t\n{KEY_A}   \n");
+        let text = format!("# keep me\n\t \n{KEY_A}   \n");
         let file = KeyFile::parse(&text);
-        let rendered = file.render();
-        assert!(rendered.contains("# keep me"));
-        assert!(rendered.contains(KEY_A));
+        assert_eq!(file.render(), text);
+    }
+
+    #[test]
+    fn parses_padded_blobs() {
+        use base64::Engine as _;
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&[0, 0, 0, 11]);
+        raw.extend_from_slice(b"ssh-ed25519");
+        raw.extend_from_slice(&[0u8; 53]);
+        let blob = base64::engine::general_purpose::STANDARD.encode(raw);
+        assert!(blob.ends_with('='));
+        let line = format!("ssh-ed25519 {blob} padded@host");
+
+        let file = KeyFile::parse(&line);
+        assert_eq!(file.lines[0].kind, Kind::Key);
+        assert_eq!(file.lines[0].key.as_ref().unwrap().comment, "padded@host");
+        assert!(parse_pasted_line(&line).is_ok());
+    }
+
+    #[test]
+    fn pasted_key_with_options_is_rejected() {
+        assert_eq!(
+            parse_pasted_line(&format!("no-pty {KEY_A}")),
+            Err(AddError::NotAKey)
+        );
     }
 
     #[test]

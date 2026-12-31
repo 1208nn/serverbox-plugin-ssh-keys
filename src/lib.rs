@@ -638,10 +638,10 @@ mod wasm {
     fn account_label(src: &Source, who: &str, users: &[(String, String)], t: &T) -> String {
         match src {
             Source::Own => own_label(who, t),
-            Source::User(user) => {
-                let home = users.iter().find(|(name, _)| name == user);
-                format!("{user} — {}", home.map_or("", |(_, home)| home))
-            }
+            Source::User(user) => match users.iter().find(|(name, _)| name == user) {
+                Some((_, home)) => format!("{user} — {home}"),
+                None => user.clone(),
+            },
         }
     }
 
