@@ -1,4 +1,5 @@
-# Generated localization file for ssh_keys.
+# Localization catalog for `shy.ssh_keys`.
+# Loaded at compile time by `sbm_plugin_sdk::define_l10n!("l10n.toml")`.
 
 [title]
 en = "SSH Keys"
