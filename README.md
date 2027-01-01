@@ -28,8 +28,11 @@ remove keys. Works in the ServerBox App (over SSH) and in ServerBox Monitor.
 manifest.json      metadata, permissions, cardSlot
 Cargo.toml         standalone crate, sbm_plugin_sdk + sha2 + base64
 wit/plugin.wit     imports host/shell/store, exports sbm:app/ui
+src/lib.rs         entry, shared helpers, host tests
+src/ui.rs          declarative UI, sheets, card
+src/strings.rs     translations
 src/model.rs       authorized_keys parser, fingerprints, toggling (pure, tested)
-src/lib.rs         declarative UI, actions, card
+src/host.rs        shell scripts, wasm host calls, actions (wasm32 only)
 ```
 
 ## Build
