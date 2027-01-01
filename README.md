@@ -21,6 +21,8 @@ remove keys. Works in the ServerBox App (over SSH) and in ServerBox Monitor.
   `authorized_keys.serverbox.bak`, then the new content is written to a `0600`
   temp file and `mv`-ed into place, so an interrupted session cannot truncate
   the file.
+- **Localized.** All 17 ServerBox locales live in `l10n.toml` and are loaded
+  at compile time with `define_l10n!`.
 
 ## Layout
 
@@ -29,7 +31,7 @@ manifest.json      metadata, permissions, cardSlot
 Cargo.toml         standalone crate, sbm_plugin_sdk + sha2 + base64
 l10n.toml          17-locale UI strings
 wit/plugin.wit     imports host/shell/root/store, exports sbm:app/ui
-src/lib.rs         entry, shared helpers, host tests
+src/lib.rs         entry module, UI tests
 src/ui.rs          declarative UI, sheets, card
 src/model.rs       authorized_keys parser, fingerprints, toggling (pure, tested)
 src/host.rs        shell scripts, wasm host calls, actions (wasm32 only)
@@ -39,7 +41,7 @@ src/host.rs        shell scripts, wasm host calls, actions (wasm32 only)
 
 ```sh
 rustup target add wasm32-wasip2
-cargo test                                                  # parser + spec tests
+cargo test
 cargo clippy --target wasm32-wasip2 -- -D warnings
 python3 scripts/plugin-dev.py pack --build . -o ssh_keys.fsba
 ```
