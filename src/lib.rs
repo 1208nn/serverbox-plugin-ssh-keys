@@ -1,15 +1,5 @@
-//! `shy.ssh_keys` — manage OpenSSH `authorized_keys`.
-//!
-//! Two modes:
-//! - **This account** (`process`): reads and writes `~/.ssh/authorized_keys` of
-//!   the account ServerBox connects as, with no privilege prompt.
-//! - **Another account** (`root`): reads and writes go through `sbm:app/root`,
-//!   so the host asks for sudo confirmation and the plugin never sees the
-//!   password. Ownership and mode of the target file are preserved.
-//!
-//! Files are parsed locally (`model`) so comments, blank lines and unknown
-//! lines round-trip byte for byte. A key is disabled by prefixing its line with
-//! `#sbm-off:`; `sshd` ignores `#` lines and re-enabling restores the original.
+//! `shy.ssh_keys` — manage OpenSSH `authorized_keys` for the login account
+//! (`process`) or another account via sudo-confirmed `root`.
 
 mod model;
 
@@ -97,10 +87,6 @@ printf 'WHO\t%s\n' "$(id -un)"
 awk -F: '($3==0 || ($3>=1000 && $3<65534)) && $6!="" {printf "%s\t%s\n", $1, $6}' /etc/passwd
 "#;
 
-// ---------------------------------------------------------------------------
-// Strings
-// ---------------------------------------------------------------------------
-
 struct T(Lang);
 
 /// One line per message keeps the translation table scannable; every entry is
@@ -119,51 +105,28 @@ macro_rules! messages {
 }
 
 messages! {
-    title = ("SSH Keys", "SSH 密钥"),
-    tap_to_switch = ("Tap to switch", "点击切换"),
-    this_account = ("This account", "当前账号"),
-    switch_account = ("Switch account", "切换账号"),
-    enabled = ("Enabled", "已启用"),
-    disabled = ("Disabled", "已禁用"),
-    total = ("Total", "总计"),
-    keys = ("Keys", "密钥"),
+    title = ("SSH Keys", "SSH 密钥"), tap_to_switch = ("Tap to switch", "点击切换"),
+    this_account = ("This account", "当前账号"), switch_account = ("Switch account", "切换账号"),
+    enabled = ("Enabled", "已启用"), disabled = ("Disabled", "已禁用"),
+    total = ("Total", "总计"), keys = ("Keys", "密钥"),
     search = ("Search comment, type or fingerprint", "搜索备注、类型或指纹"),
-    all = ("All", "全部"),
-    refresh = ("Refresh", "刷新"),
-    add = ("Add key", "添加密钥"),
-    add_hint = (
-        "Paste a public key line, for example from `~/.ssh/id_ed25519.pub`.",
-        "粘贴一行公钥，例如 `~/.ssh/id_ed25519.pub` 的内容。"
-    ),
-    public_key = ("Public key", "公钥"),
-    save = ("Save", "保存"),
-    details = ("Key details", "密钥详情"),
-    copy = ("Copy public key", "复制公钥"),
-    delete = ("Delete", "删除"),
-    enable = ("Enable", "启用"),
-    disable = ("Disable", "禁用"),
-    no_comment = ("(no comment)", "（无备注）"),
-    disabled_tag = ("disabled", "已禁用"),
+    all = ("All", "全部"), refresh = ("Refresh", "刷新"), add = ("Add key", "添加密钥"),
+    add_hint = ("Paste a public key line, for example from `~/.ssh/id_ed25519.pub`.", "粘贴一行公钥，例如 `~/.ssh/id_ed25519.pub` 的内容。"),
+    public_key = ("Public key", "公钥"), save = ("Save", "保存"),
+    details = ("Key details", "密钥详情"), copy = ("Copy public key", "复制公钥"),
+    delete = ("Delete", "删除"), enable = ("Enable", "启用"), disable = ("Disable", "禁用"),
+    no_comment = ("(no comment)", "（无备注）"), disabled_tag = ("disabled", "已禁用"),
     no_keys = ("No authorized keys yet", "还没有任何密钥"),
     missing_label = ("authorized_keys", "authorized_keys"),
-    missing = (
-        "No authorized_keys yet on this account. Adding a key creates it.",
-        "该账号还没有 authorized_keys，添加密钥时会自动创建。"
-    ),
+    missing = ("No authorized_keys yet on this account. Adding a key creates it.", "该账号还没有 authorized_keys，添加密钥时会自动创建。"),
     load_hint = ("Open the plugin page to load keys.", "打开插件页面以加载密钥。"),
     read_failed = ("Could not read authorized_keys", "读取 authorized_keys 失败"),
     save_failed = ("Could not write authorized_keys", "写入 authorized_keys 失败"),
     stale = ("File changed on the host, refresh", "文件已被修改，请刷新"),
-    saved = ("Saved", "已保存"),
-    deleted = ("Deleted", "已删除"),
+    saved = ("Saved", "已保存"), deleted = ("Deleted", "已删除"),
     delete_title = ("Delete this key?", "删除这个密钥？"),
-    delete_body = (
-        "The line is removed from authorized_keys. A backup is kept.",
-        "该行会从 authorized_keys 中删除，并保留一份备份。"
-    ),
-    fingerprint = ("Fingerprint", "指纹"),
-    options = ("Options", "选项"),
-    line = ("Line", "行号"),
+    delete_body = ("The line is removed from authorized_keys. A backup is kept.", "该行会从 authorized_keys 中删除，并保留一份备份。"),
+    fingerprint = ("Fingerprint", "指纹"), options = ("Options", "选项"), line = ("Line", "行号"),
 }
 
 impl T {
@@ -180,15 +143,10 @@ impl T {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Declarative UI (host-testable)
-// ---------------------------------------------------------------------------
-
 fn build_spec(lang: Lang) -> UiSpec {
     let t = T(lang);
 
-    // A one-row list keeps the account label dynamic *and* tappable: `KvRow`
-    // cannot carry an action, and `ListTile` cannot bind its title to state.
+    // A one-row list keeps the account label dynamic and tappable.
     let account_row = UiNode::item_list("account_row", "accountRows", "id", "title")
         .subtitle_field("subtitle")
         .row_action(UiActionSpec::open_sheet("account_picker"))
@@ -203,15 +161,8 @@ fn build_spec(lang: Lang) -> UiSpec {
         ],
     );
 
-    let missing_banner = UiNode::cond("status")
-        .equals("missing")
-        .then(vec![
-            UiNode::banner(t.missing_label())
-                .title(t.missing())
-                .icon("info")
-                .tone(UiTone::Info)
-                .build(),
-        ])
+    let missing_banner = UiNode::cond("status").equals("missing")
+        .then(vec![UiNode::banner(t.missing_label()).title(t.missing()).icon("info").tone(UiTone::Info).build()])
         .build();
 
     let list = UiNode::item_list("keys_list", "visibleRows", "id", "title")
@@ -236,162 +187,119 @@ fn build_spec(lang: Lang) -> UiSpec {
                 .with_from_row("selRaw", "raw")
                 .with_from_row("selEnabled", "enabled"),
         )
-        .menu_action(
-            UiItemMenuAction::new(t.copy(), UiActionSpec::copy("{{raw}}")).icon("copy"),
-        )
+        .menu_action(UiItemMenuAction::new(t.copy(), UiActionSpec::copy("{{raw}}")).icon("copy"))
         .menu_action(
             UiItemMenuAction::new(
                 t.delete(),
                 UiActionSpec::remote("delete_key")
                     .with_from_row("line", "id")
-                    .with_confirm(
-                        UiConfirmSpec::new(t.delete_title(), t.delete_body())
-                            .confirm_label(t.delete())
-                            .destructive(true),
-                    ),
+                    .with_confirm(UiConfirmSpec::new(t.delete_title(), t.delete_body())
+                        .confirm_label(t.delete()).destructive(true)),
             )
-            .icon("delete")
-            .destructive(true),
+            .icon("delete").destructive(true),
         )
         .empty_text(t.no_keys())
         .empty_icon("key")
         .build();
 
-    let root = UiNode::column(
-        12.0,
-        vec![
-            account_row,
-            stats,
-            missing_banner,
-            UiNode::search_bar("keys_search", "query", t.search()),
-            UiNode::chip_group(
-                "state_filter",
-                vec![
-                    UiOption::new("all", t.all()),
-                    UiOption::new("on", t.enabled()),
-                    UiOption::new("off", t.disabled()),
-                ],
-            )
-            .bind("filter")
-            .build(),
-            UiNode::section_header_bound(t.keys(), "visibleCount"),
-            list,
-        ],
-    );
+    let root = UiNode::column(12.0, vec![
+        account_row,
+        stats,
+        missing_banner,
+        UiNode::search_bar("keys_search", "query", t.search()),
+        UiNode::chip_group("state_filter", vec![
+            UiOption::new("all", t.all()),
+            UiOption::new("on", t.enabled()),
+            UiOption::new("off", t.disabled()),
+        ])
+        .bind("filter")
+        .build(),
+        UiNode::section_header_bound(t.keys(), "visibleCount"),
+        list,
+    ]);
 
-    UiSpec::new(root)
-        .state("query", json!(""))
-        .state("filter", json!("all"))
-        .state("rows", json!([]))
-        .state("userRows", json!([]))
-        .state(
-            "accountRows",
-            json!([{ "id": "account", "title": t.this_account(), "subtitle": "" }]),
-        )
-        .state("status", json!("loading"))
-        .state("totalCount", json!(0))
-        .state("enabledCount", json!(0))
-        .state("disabledCount", json!(0))
-        .state("draftKey", json!(""))
-        .state("addError", json!(""))
-        .state("selectedId", json!(""))
-        .state("selTitle", json!(""))
-        .state("selFingerprint", json!(""))
-        .state("selMeta", json!(""))
-        .state("selOptions", json!(""))
-        .state("selRaw", json!(""))
-        .state("selEnabled", json!(false))
-        .derived(
-            UiDerived::new("visibleRows", "rows")
-                .op(
-                    UiDerivedOp::filter_eq("state")
-                        .with_value_key("filter")
-                        .with_ignore_values(["all"]),
-                )
-                .op(UiDerivedOp::search(
-                    "query",
-                    ["title", "fingerprint", "keyType", "meta"],
-                )),
-        )
-        .derived(UiDerived::new("visibleCount", "visibleRows").op(UiDerivedOp::count()))
-        .sheet("key_detail", key_detail_sheet(&t))
-        .sheet("add_key", add_key_sheet(&t))
-        .sheet("account_picker", account_sheet(&t))
-        .init_action("refresh")
-        .refresh_action("refresh")
-        .header_action(UiHeaderAction::new(
-            "refresh",
-            t.refresh(),
-            "refresh",
-            UiActionSpec::remote("refresh"),
-        ))
-        .fab(UiFabSpec::new(
-            t.add(),
-            "add",
-            UiActionSpec::open_sheet("add_key")
-                .with_set("draftKey", "")
-                .with_set("addError", ""),
-        ))
+    let mut spec = UiSpec::new(root);
+    for (key, value) in [
+        ("query", json!("")), ("filter", json!("all")),
+        ("rows", json!([])), ("userRows", json!([])),
+        ("accountRows", json!([{ "id": "account", "title": t.this_account(), "subtitle": "" }])),
+        ("status", json!("loading")), ("totalCount", json!(0)),
+        ("enabledCount", json!(0)), ("disabledCount", json!(0)),
+        ("draftKey", json!("")), ("addError", json!("")),
+        ("selectedId", json!("")), ("selTitle", json!("")),
+        ("selFingerprint", json!("")), ("selMeta", json!("")),
+        ("selOptions", json!("")), ("selRaw", json!("")), ("selEnabled", json!(false)),
+    ] {
+        spec = spec.state(key, value);
+    }
+    spec.derived(
+        UiDerived::new("visibleRows", "rows")
+            .op(
+                UiDerivedOp::filter_eq("state")
+                    .with_value_key("filter")
+                    .with_ignore_values(["all"]),
+            )
+            .op(UiDerivedOp::search("query", ["title", "fingerprint", "keyType", "meta"])),
+    )
+    .derived(UiDerived::new("visibleCount", "visibleRows").op(UiDerivedOp::count()))
+    .sheet("key_detail", key_detail_sheet(&t))
+    .sheet("add_key", add_key_sheet(&t))
+    .sheet("account_picker", account_sheet(&t))
+    .init_action("refresh")
+    .refresh_action("refresh")
+    .header_action(UiHeaderAction::new(
+        "refresh",
+        t.refresh(),
+        "refresh",
+        UiActionSpec::remote("refresh"),
+    ))
+    .fab(UiFabSpec::new(
+        t.add(),
+        "add",
+        UiActionSpec::open_sheet("add_key")
+            .with_set("draftKey", "")
+            .with_set("addError", ""),
+    ))
 }
 
 fn toggle_button(id: &str, label: &str, target: bool) -> UiNode {
     UiNode::button(id, label)
         .destructive(!target)
-        .action(
-            UiActionSpec::remote("toggle_selected")
-                .with_arg("enabled", target)
-                .with_send_keys(["selectedId"]),
-        )
+        .action(UiActionSpec::remote("toggle_selected")
+            .with_arg("enabled", target)
+            .with_send_keys(["selectedId"]))
         .build()
 }
 
 fn key_detail_sheet(t: &T) -> UiSheetSpec {
-    let body = UiNode::column(
-        10.0,
-        vec![
-            UiNode::text("").text_key("selTitle").style("titleMedium").build(),
-            UiNode::text("").text_key("selMeta").tone(UiTone::Neutral).build(),
-            UiNode::text(t.fingerprint()).style("labelSmall").build(),
-            UiNode::text("").text_key("selFingerprint").monospace(true).build(),
-            UiNode::text(t.options()).style("labelSmall").build(),
-            UiNode::text("").text_key("selOptions").monospace(true).build(),
-            UiNode::text("").text_key("selRaw").monospace(true).build(),
-            UiNode::row(
-                8.0,
-                vec![
-                    UiNode::button("sel_copy", t.copy())
-                        .icon("copy")
-                        .action(UiActionSpec::copy("{{selRaw}}"))
-                        .build(),
-                    UiNode::cond("selEnabled")
-                        .truthy(true)
-                        .then(vec![toggle_button("sel_disable", t.disable(), false)])
-                        .otherwise(vec![toggle_button("sel_enable", t.enable(), true)])
-                        .build(),
-                ],
-            ),
-        ],
-    );
+    let body = UiNode::column(10.0, vec![
+        UiNode::text("").text_key("selTitle").style("titleMedium").build(),
+        UiNode::text("").text_key("selMeta").tone(UiTone::Neutral).build(),
+        UiNode::text(t.fingerprint()).style("labelSmall").build(),
+        UiNode::text("").text_key("selFingerprint").monospace(true).build(),
+        UiNode::text(t.options()).style("labelSmall").build(),
+        UiNode::text("").text_key("selOptions").monospace(true).build(),
+        UiNode::text("").text_key("selRaw").monospace(true).build(),
+        UiNode::row(8.0, vec![
+            UiNode::button("sel_copy", t.copy())
+                .icon("copy").action(UiActionSpec::copy("{{selRaw}}")).build(),
+            UiNode::cond("selEnabled").truthy(true)
+                .then(vec![toggle_button("sel_disable", t.disable(), false)])
+                .otherwise(vec![toggle_button("sel_enable", t.enable(), true)])
+                .build(),
+        ]),
+    ]);
     UiSheetSpec::new(t.details(), body)
 }
 
 fn add_key_sheet(t: &T) -> UiSheetSpec {
-    let body = UiNode::column(
-        10.0,
-        vec![
-            UiNode::text(t.add_hint()).build(),
-            UiNode::input("draft_key")
-                .label(t.public_key())
-                .placeholder("ssh-ed25519 AAAA... user@host")
-                .bind("draftKey")
-                .build(),
-            UiNode::text("").text_key("addError").tone(UiTone::Danger).build(),
-        ],
-    );
-    UiSheetSpec::new(t.add(), body).submit(
-        t.save(),
-        UiActionSpec::remote("add_key").with_send_keys(["draftKey"]),
-    )
+    let body = UiNode::column(10.0, vec![
+        UiNode::text(t.add_hint()).build(),
+        UiNode::input("draft_key").label(t.public_key()).placeholder("ssh-ed25519 AAAA... user@host").bind("draftKey").build(),
+        UiNode::text("").text_key("addError").tone(UiTone::Danger).build(),
+    ]);
+    UiSheetSpec::new(t.add(), body)
+        .submit(t.save(), UiActionSpec::remote("add_key").with_send_keys(["draftKey"]))
 }
 
 fn account_sheet(t: &T) -> UiSheetSpec {
@@ -425,26 +333,6 @@ fn short_fingerprint(fingerprint: &str) -> String {
     format!("SHA256:{}…", digest.chars().take(16).collect::<String>())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Source {
-    Own,
-    User(String),
-}
-
-impl Source {
-    fn of(account: &str) -> Self {
-        if account.is_empty() {
-            Self::Own
-        } else {
-            Self::User(account.to_string())
-        }
-    }
-
-    fn is_own(&self) -> bool {
-        matches!(self, Self::Own)
-    }
-}
-
 fn valid_user(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 32
@@ -453,10 +341,6 @@ fn valid_user(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
-
-// ---------------------------------------------------------------------------
-// Host layer
-// ---------------------------------------------------------------------------
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
@@ -474,11 +358,21 @@ mod wasm {
         });
     }
 
-    fn parse_read(out: Output) -> Result<(String, bool), String> {
-        if out.status != 0 {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    fn checked(out: Result<Output, Error>) -> Result<Output, String> {
+        let out = out.map_err(|e| format!("{e:?}"))?;
+        if out.status == 0 {
+            Ok(out)
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
         }
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+    }
+
+    fn read_keys(user: Option<&str>) -> Result<(String, bool), String> {
+        let out = checked(match user {
+            None => shell::exec(OWN_READ, None),
+            Some(user) => root::exec_stdin(OTHER_READ, format!("{user}\n").as_bytes()),
+        })?;
+        let text = String::from_utf8_lossy(&out.stdout);
         match text.split_once('\n') {
             Some(("OK", rest)) => Ok((rest.to_string(), true)),
             Some(("MISSING", _)) | None => Ok((String::new(), false)),
@@ -486,37 +380,20 @@ mod wasm {
         }
     }
 
-    fn read_keys(src: &Source) -> Result<(String, bool), String> {
-        let out = match src {
-            Source::Own => shell::exec(OWN_READ, None),
-            Source::User(user) => {
-                root::exec_stdin(OTHER_READ, format!("{user}\n").as_bytes())
-            }
-        };
-        parse_read(out.map_err(|e| format!("{e:?}"))?)
-    }
-
-    fn write_keys(src: &Source, text: &str) -> Result<(), String> {
-        let out = match src {
-            Source::Own => shell::exec(OWN_WRITE, Some(text.as_bytes())),
-            Source::User(user) => {
-                root::exec_stdin(OTHER_WRITE, format!("{user}\n{text}").as_bytes())
-            }
-        }
-        .map_err(|e| format!("{e:?}"))?;
-        if out.status != 0 {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
+    fn write_keys(user: Option<&str>, text: &str) -> Result<(), String> {
+        checked(match user {
+            None => shell::exec(OWN_WRITE, Some(text.as_bytes())),
+            Some(user) => root::exec_stdin(OTHER_WRITE, format!("{user}\n{text}").as_bytes()),
+        })?;
         Ok(())
     }
 
-    fn stored_account() -> String {
+    fn stored_account() -> Option<String> {
         store::get(UI_BUCKET, ACCOUNT_KEY)
             .ok()
             .flatten()
             .and_then(|v| String::from_utf8(v).ok())
-            .filter(|v| v.is_empty() || valid_user(v))
-            .unwrap_or_default()
+            .filter(|v| valid_user(v))
     }
 
     fn cache_summary(file: &KeyFile) {
@@ -539,19 +416,19 @@ mod wasm {
         let Ok(out) = shell::exec(USERS_SCRIPT, None) else {
             return (String::new(), Vec::new());
         };
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
         let mut who = String::new();
-        let mut users = Vec::new();
-        for line in text.lines() {
-            let Some((name, home)) = line.split_once('\t') else {
-                continue;
-            };
-            if name == "WHO" {
-                who = home.to_string();
-            } else if valid_user(name) {
-                users.push((name.to_string(), home.to_string()));
-            }
-        }
+        let users = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (name, value) = line.split_once('\t')?;
+                if name == "WHO" {
+                    who = value.to_string();
+                    None
+                } else {
+                    valid_user(name).then(|| (name.to_string(), value.to_string()))
+                }
+            })
+            .collect();
         (who, users)
     }
 
@@ -591,27 +468,19 @@ mod wasm {
                 let enabled = line.kind == Kind::Key;
                 Some(json!({
                     "id": index.to_string(),
-                    "title": if key.comment.is_empty() { t.no_comment().to_string() } else { key.comment.clone() },
+                    "title": if key.comment.is_empty() { t.no_comment() } else { key.comment.as_str() },
                     "fingerprint": short_fingerprint(&key.fingerprint),
                     "fingerprintFull": key.fingerprint,
                     "keyType": key.key_type,
-                    "tag": if enabled { String::new() } else { t.disabled_tag().to_string() },
+                    "tag": if enabled { "" } else { t.disabled_tag() },
                     "meta": format!("{} {}", t.line(), index + 1),
                     "enabled": enabled,
                     "state": if enabled { "on" } else { "off" },
-                    "raw": raw_line(line),
+                    "raw": line.active(),
                     "options": key.options,
                 }))
             })
             .collect()
-    }
-
-    fn raw_line(line: &model::Line) -> &str {
-        line.raw
-            .trim_start()
-            .strip_prefix(model::DISABLED_PREFIX)
-            .unwrap_or(&line.raw)
-            .trim_start()
     }
 
     fn snapshot(res: UiActionResult, file: &KeyFile, exists: bool, t: &T) -> UiActionResult {
@@ -631,36 +500,38 @@ mod wasm {
         fail(t.stale())
     }
 
-    fn line_of(args: &Value) -> Option<usize> {
-        args.get("line").and_then(Value::as_str)?.parse().ok()
+    fn arg_usize(args: &Value, key: &str) -> Option<usize> {
+        args.get(key).and_then(Value::as_str)?.parse().ok()
     }
 
-    fn account_label(src: &Source, who: &str, users: &[(String, String)], t: &T) -> String {
-        match src {
-            Source::Own => own_label(who, t),
-            Source::User(user) => match users.iter().find(|(name, _)| name == user) {
+    fn account_label(user: Option<&str>, who: &str, users: &[(String, String)], t: &T) -> String {
+        match user {
+            None => own_label(who, t),
+            Some(user) => match users.iter().find(|(name, _)| name == user) {
                 Some((_, home)) => format!("{user} — {home}"),
-                None => user.clone(),
+                None => user.to_string(),
             },
         }
     }
 
     fn refresh(t: &T) -> Result<UiActionResult, Error> {
-        let src = Source::of(&stored_account());
+        let src = stored_account();
         let (who, users) = list_accounts();
-        let label = account_label(&src, &who, &users, t);
-
         let res = UiActionResult::new()
             .set(
                 "accountRows",
-                json!([{ "id": "account", "title": label, "subtitle": t.tap_to_switch() }]),
+                json!([{
+                    "id": "account",
+                    "title": account_label(src.as_deref(), &who, &users, t),
+                    "subtitle": t.tap_to_switch(),
+                }]),
             )
             .set("userRows", json!(user_rows(&who, &users, t)));
 
-        match read_keys(&src) {
+        match read_keys(src.as_deref()) {
             Ok((text, exists)) => {
                 let file = KeyFile::parse(&text);
-                if src.is_own() {
+                if src.is_none() {
                     cache_summary(&file);
                 }
                 Ok(snapshot(res, &file, exists, t))
@@ -681,16 +552,16 @@ mod wasm {
     where
         F: FnOnce(&mut KeyFile) -> Result<(), UiActionResult>,
     {
-        let src = Source::of(&stored_account());
-        let (text, _) = read_keys(&src)
+        let src = stored_account();
+        let (text, _) = read_keys(src.as_deref())
             .map_err(|e| Error::Unavailable(format!("{}: {e}", t.read_failed())))?;
         let mut file = KeyFile::parse(&text);
         if let Err(early) = mutate(&mut file) {
             return Ok(early);
         }
-        write_keys(&src, &file.render())
+        write_keys(src.as_deref(), &file.render())
             .map_err(|e| Error::Internal(format!("{}: {e}", t.save_failed())))?;
-        if src.is_own() {
+        if src.is_none() {
             cache_summary(&file);
         }
         Ok(snapshot(UiActionResult::new(), &file, true, t).toast(UiTone::Success, ok))
@@ -703,17 +574,16 @@ mod wasm {
 
     fn add_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
         let draft = args.get("draftKey").and_then(Value::as_str).unwrap_or_default();
-        let mut keys = Vec::new();
-        for line in draft.lines().filter(|line| !line.trim().is_empty()) {
-            match parse_pasted_line(line) {
-                Ok(key) => keys.push(key),
-                Err(err) => return Ok(add_fail(t, err)),
-            }
-        }
-        if keys.is_empty() {
-            return Ok(add_fail(t, AddError::Empty));
-        }
-
+        let keys = draft
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(parse_pasted_line)
+            .collect::<Result<Vec<_>, _>>();
+        let keys = match keys {
+            Ok(keys) if !keys.is_empty() => keys,
+            Ok(_) => return Ok(add_fail(t, AddError::Empty)),
+            Err(err) => return Ok(add_fail(t, err)),
+        };
         Ok(edit(t, t.saved(), |file| {
             keys.iter()
                 .try_for_each(|key| file.push(key).map_err(|err| add_fail(t, err)))
@@ -735,20 +605,16 @@ mod wasm {
 
     fn toggle_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
         let enabled = args.get("value").and_then(Value::as_bool).unwrap_or(false);
-        set_enabled(line_of(args), enabled, t)
+        set_enabled(arg_usize(args, "line"), enabled, t)
     }
 
     fn toggle_selected(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-        let index = args
-            .get("selectedId")
-            .and_then(Value::as_str)
-            .and_then(|id| id.parse().ok());
         let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(false);
-        Ok(set_enabled(index, enabled, t)?.close_sheet())
+        Ok(set_enabled(arg_usize(args, "selectedId"), enabled, t)?.close_sheet())
     }
 
     fn delete_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-        let Some(index) = line_of(args) else {
+        let Some(index) = arg_usize(args, "line") else {
             return Ok(stale(t));
         };
         edit(t, t.deleted(), |file| {
@@ -804,10 +670,6 @@ mod wasm {
     bindings::export!(Plugin with_types_in bindings);
 }
 
-// ---------------------------------------------------------------------------
-// Tests (host, no Wasm)
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,17 +694,9 @@ mod tests {
     fn user_names_that_could_break_the_shell_script_are_rejected() {
         assert!(valid_user("deploy"));
         assert!(valid_user("user.name"));
-        assert!(!valid_user(""));
-        assert!(!valid_user("-rf"));
-        assert!(!valid_user("a b"));
-        assert!(!valid_user("x;rm -rf /"));
-        assert!(!valid_user("user\nroot"));
-    }
-
-    #[test]
-    fn empty_account_means_the_login_user() {
-        assert_eq!(Source::of(""), Source::Own);
-        assert_eq!(Source::of("deploy"), Source::User("deploy".into()));
+        for bad in ["", "-rf", "a b", "x;rm -rf /", "user\nroot"] {
+            assert!(!valid_user(bad));
+        }
     }
 
     #[test]

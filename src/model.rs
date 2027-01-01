@@ -1,20 +1,14 @@
-//! Parsing, fingerprinting and rendering of OpenSSH `authorized_keys`.
-//!
-//! Everything here is pure: no host calls, no I/O. It runs under `cargo test`
-//! on the host as well as inside the `wasm32-wasip2` plugin.
+//! OpenSSH `authorized_keys` parsing, fingerprinting and rendering (pure).
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use sha2::{Digest, Sha256};
 
-/// Marker used to park a key without deleting it. `sshd` ignores `#` lines, so
-/// a disabled key is inert but still visible and reversible.
 pub const DISABLED_PREFIX: &str = "#sbm-off:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Blank,
-    /// A real comment or anything this parser does not recognise: kept verbatim.
     Comment,
     Key,
     Disabled,
@@ -23,21 +17,25 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInfo {
     pub key_type: String,
-    /// Base64 key material, exactly as written in the file.
     pub blob: String,
     pub comment: String,
-    /// Everything before the key type (`command="..."`, `no-pty`, ...).
     pub options: String,
-    /// `SHA256:...` over the decoded blob, as `ssh-keygen -lf` prints it.
     pub fingerprint: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
-    /// Original text, including the disable marker when applicable.
     pub raw: String,
     pub kind: Kind,
     pub key: Option<KeyInfo>,
+}
+
+impl Line {
+    /// The original key line without the disable marker.
+    pub fn active(&self) -> &str {
+        let raw = self.raw.trim_start();
+        raw.strip_prefix(DISABLED_PREFIX).map_or(raw, |rest| rest.trim_start())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,13 +45,15 @@ pub struct KeyFile {
 
 impl KeyFile {
     pub fn parse(text: &str) -> Self {
-        let mut lines = Vec::new();
-        for raw in text.split('\n') {
-            // A trailing newline yields one empty tail element; drop only that.
-            let trimmed = raw.trim_end_matches('\r');
-            let (kind, key) = classify(trimmed);
-            lines.push(Line { raw: trimmed.to_string(), kind, key });
-        }
+        let mut lines: Vec<Line> = text
+            .split('\n')
+            .map(|raw| {
+                let raw = raw.trim_end_matches('\r');
+                let (kind, key) = classify(raw);
+                Line { raw: raw.to_string(), kind, key }
+            })
+            .collect();
+        // A trailing newline yields one empty tail element; drop only that.
         if lines.last().is_some_and(|l| l.kind == Kind::Blank) {
             lines.pop();
         }
@@ -61,86 +61,59 @@ impl KeyFile {
     }
 
     pub fn render(&self) -> String {
-        let mut out = String::new();
-        for line in &self.lines {
-            out.push_str(&line.raw);
-            out.push('\n');
-        }
-        out
+        self.lines.iter().flat_map(|l| [l.raw.as_str(), "\n"]).collect()
     }
 
     /// `(total, enabled)`, counting only real keys.
     pub fn stats(&self) -> (usize, usize) {
-        let total = self
-            .lines
-            .iter()
-            .filter(|l| matches!(l.kind, Kind::Key | Kind::Disabled))
-            .count();
         let enabled = self.lines.iter().filter(|l| l.kind == Kind::Key).count();
-        (total, enabled)
+        let disabled = self.lines.iter().filter(|l| l.kind == Kind::Disabled).count();
+        (enabled + disabled, enabled)
     }
 
     pub fn delete(&mut self, index: usize) -> bool {
-        if index >= self.lines.len() {
-            return false;
-        }
-        if !matches!(self.lines[index].kind, Kind::Key | Kind::Disabled) {
-            return false;
-        }
-        self.lines.remove(index);
-        true
-    }
-
-    /// Enables or disables the key at `index`. Returns false when the line is
-    /// not a key or is already in the requested state.
-    pub fn set_enabled(&mut self, index: usize, enabled: bool) -> bool {
-        let Some(line) = self.lines.get_mut(index) else {
-            return false;
-        };
-        match (line.kind, enabled) {
-            (Kind::Key, false) => {
-                line.raw = format!("{DISABLED_PREFIX} {}", line.raw);
-                line.kind = Kind::Disabled;
-                true
-            }
-            (Kind::Disabled, true) => {
-                let restored = line
-                    .raw
-                    .trim_start()
-                    .strip_prefix(DISABLED_PREFIX)
-                    .unwrap_or(&line.raw)
-                    .trim_start()
-                    .to_string();
-                line.raw = restored;
-                line.kind = Kind::Key;
+        match self.lines.get(index).map(|l| l.kind) {
+            Some(Kind::Key | Kind::Disabled) => {
+                self.lines.remove(index);
                 true
             }
             _ => false,
         }
     }
 
+    /// Enables or disables the key at `index`; false when not a key or unchanged.
+    pub fn set_enabled(&mut self, index: usize, enabled: bool) -> bool {
+        let Some(line) = self.lines.get_mut(index) else {
+            return false;
+        };
+        let want = if enabled { Kind::Key } else { Kind::Disabled };
+        if !matches!(line.kind, Kind::Key | Kind::Disabled) || line.kind == want {
+            return false;
+        }
+        line.raw = if enabled {
+            line.active().to_string()
+        } else {
+            format!("{DISABLED_PREFIX} {}", line.raw)
+        };
+        line.kind = want;
+        true
+    }
+
     /// Appends a validated key line, refusing duplicates of an existing blob.
     pub fn push(&mut self, info: &KeyInfo) -> Result<(), AddError> {
-        if self.contains_blob(&info.blob) {
+        if self
+            .lines
+            .iter()
+            .any(|l| l.key.as_ref().is_some_and(|k| k.blob == info.blob))
+        {
             return Err(AddError::Duplicate);
         }
         let raw = match info.comment.is_empty() {
             true => format!("{} {}", info.key_type, info.blob),
             false => format!("{} {} {}", info.key_type, info.blob, info.comment),
         };
-        self.lines.push(Line {
-            raw,
-            kind: Kind::Key,
-            key: Some(info.clone()),
-        });
+        self.lines.push(Line { raw, kind: Kind::Key, key: Some(info.clone()) });
         Ok(())
-    }
-
-    fn contains_blob(&self, blob: &str) -> bool {
-        self.lines
-            .iter()
-            .filter_map(|l| l.key.as_ref())
-            .any(|k| k.blob == blob)
     }
 }
 
@@ -170,18 +143,13 @@ fn classify(raw: &str) -> (Kind, Option<KeyInfo>) {
         return (Kind::Blank, None);
     }
     if let Some(rest) = text.strip_prefix(DISABLED_PREFIX) {
-        return match parse_key(rest.trim()) {
-            Some(key) => (Kind::Disabled, Some(key)),
-            None => (Kind::Comment, None),
-        };
+        return parse_key(rest.trim())
+            .map_or((Kind::Comment, None), |key| (Kind::Disabled, Some(key)));
     }
     if text.starts_with('#') {
         return (Kind::Comment, None);
     }
-    match parse_key(text) {
-        Some(key) => (Kind::Key, Some(key)),
-        None => (Kind::Comment, None),
-    }
+    parse_key(text).map_or((Kind::Comment, None), |key| (Kind::Key, Some(key)))
 }
 
 fn parse_key(text: &str) -> Option<KeyInfo> {
@@ -189,15 +157,15 @@ fn parse_key(text: &str) -> Option<KeyInfo> {
     let type_at = tokens.iter().position(|t| is_key_type(t))?;
     let key_type = tokens[type_at].clone();
     let blob = tokens.get(type_at + 1)?.clone();
-    let decoded = decode_blob(&blob)?;
-    // The blob starts with its own algorithm name, length-prefixed. Checking
-    // it rejects truncated copies and mismatched type/blob pairs.
+    // OpenSSH blobs use standard base64; accept them with or without padding.
+    let decoded = STANDARD_NO_PAD.decode(blob.trim_end_matches('=')).ok()?;
+    // The blob starts with its own algorithm name, length-prefixed.
     let len = u32::from_be_bytes(decoded.get(..4)?.try_into().ok()?) as usize;
     if len == 0 || len > decoded.len() - 4 || decoded[4..4 + len] != *key_type.as_bytes() {
         return None;
     }
     Some(KeyInfo {
-        fingerprint: fingerprint_of(&decoded),
+        fingerprint: format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&decoded))),
         options: tokens[..type_at].join(" "),
         comment: tokens[type_at + 2..].join(" "),
         key_type,
@@ -206,35 +174,21 @@ fn parse_key(text: &str) -> Option<KeyInfo> {
 }
 
 fn is_key_type(token: &str) -> bool {
-    token.starts_with("ssh-")
-        || token.starts_with("ecdsa-sha2-")
-        || token.starts_with("sk-ssh-")
-        || token.starts_with("sk-ecdsa-")
-}
-
-/// OpenSSH blobs use standard base64; accept them with or without padding.
-fn decode_blob(blob: &str) -> Option<Vec<u8>> {
-    STANDARD_NO_PAD.decode(blob.trim_end_matches('=')).ok()
-}
-
-fn fingerprint_of(decoded: &[u8]) -> String {
-    let digest = Sha256::digest(decoded);
-    format!("SHA256:{}", STANDARD_NO_PAD.encode(digest))
+    ["ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"]
+        .iter()
+        .any(|prefix| token.starts_with(prefix))
 }
 
 /// Splits an `authorized_keys` line on whitespace while honouring the quoting
 /// and backslash escapes OpenSSH allows in the options field.
 fn tokenize(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut escaped = false;
-    let mut started = false;
-
+    let (mut out, mut current) = (Vec::new(), String::new());
+    let (mut in_quotes, mut escaped, mut started) = (false, false, false);
     for ch in text.chars() {
         if escaped {
-            current.push(ch);
             escaped = false;
+            current.push(ch);
+            started = true;
             continue;
         }
         match ch {
@@ -275,11 +229,8 @@ mod tests {
     fn parses_keys_comments_blanks_and_disabled_lines() {
         let text = format!("# managed by hand\n\n{KEY_A}\n{DISABLED_PREFIX} {KEY_B}\n");
         let file = KeyFile::parse(&text);
-        assert_eq!(file.lines.len(), 4);
-        assert_eq!(file.lines[0].kind, Kind::Comment);
-        assert_eq!(file.lines[1].kind, Kind::Blank);
-        assert_eq!(file.lines[2].kind, Kind::Key);
-        assert_eq!(file.lines[3].kind, Kind::Disabled);
+        let kinds: Vec<_> = file.lines.iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [Kind::Comment, Kind::Blank, Kind::Key, Kind::Disabled]);
         assert_eq!(file.stats(), (2, 1));
         assert_eq!(file.lines[2].key.as_ref().unwrap().comment, "alice@laptop");
         assert_eq!(file.lines[3].key.as_ref().unwrap().key_type, "ssh-rsa");
@@ -291,28 +242,24 @@ mod tests {
         let file = KeyFile::parse(&line);
         let key = file.lines[0].key.as_ref().expect("key parsed");
         assert_eq!(key.key_type, "ssh-ed25519");
-        assert!(key.options.contains("command="));
-        assert!(key.options.contains("no-pty"));
+        assert!(key.options.contains("command=") && key.options.contains("no-pty"));
     }
 
     #[test]
     fn round_trips_untouched_lines_exactly() {
         let text = format!("# keep me\n\t \n{KEY_A}   \n");
-        let file = KeyFile::parse(&text);
-        assert_eq!(file.render(), text);
+        assert_eq!(KeyFile::parse(&text).render(), text);
     }
 
     #[test]
     fn parses_padded_blobs() {
         use base64::Engine as _;
-        let mut raw = Vec::new();
-        raw.extend_from_slice(&[0, 0, 0, 11]);
+        let mut raw = vec![0, 0, 0, 11];
         raw.extend_from_slice(b"ssh-ed25519");
-        raw.extend_from_slice(&[0u8; 53]);
+        raw.resize(68, 0);
         let blob = base64::engine::general_purpose::STANDARD.encode(raw);
         assert!(blob.ends_with('='));
         let line = format!("ssh-ed25519 {blob} padded@host");
-
         let file = KeyFile::parse(&line);
         assert_eq!(file.lines[0].kind, Kind::Key);
         assert_eq!(file.lines[0].key.as_ref().unwrap().comment, "padded@host");
@@ -320,11 +267,18 @@ mod tests {
     }
 
     #[test]
-    fn pasted_key_with_options_is_rejected() {
+    fn rejects_bad_pastes_and_duplicates() {
+        assert_eq!(parse_pasted_line(""), Err(AddError::Empty));
+        assert_eq!(parse_pasted_line("hello world"), Err(AddError::NotAKey));
         assert_eq!(
-            parse_pasted_line(&format!("no-pty {KEY_A}")),
+            parse_pasted_line("ssh-ed25519 not-base64 comment"),
             Err(AddError::NotAKey)
         );
+        assert_eq!(parse_pasted_line(&format!("no-pty {KEY_A}")), Err(AddError::NotAKey));
+        let mut file = KeyFile::parse("");
+        let key = parse_pasted_line(KEY_A).unwrap();
+        file.push(&key).unwrap();
+        assert_eq!(file.push(&key), Err(AddError::Duplicate));
     }
 
     #[test]
@@ -333,34 +287,12 @@ mod tests {
         assert!(file.set_enabled(0, false));
         assert_eq!(file.lines[0].kind, Kind::Disabled);
         assert!(file.lines[0].raw.starts_with(DISABLED_PREFIX));
+        assert!(file.render().starts_with('#'));
+        assert!(!file.set_enabled(0, false));
         assert!(file.set_enabled(0, true));
         assert_eq!(file.lines[0].kind, Kind::Key);
         assert!(!file.lines[0].raw.starts_with(DISABLED_PREFIX));
         assert!(file.delete(0));
         assert!(file.lines.is_empty());
-    }
-
-    #[test]
-    fn rejects_garbage_and_duplicates() {
-        assert_eq!(parse_pasted_line(""), Err(AddError::Empty));
-        assert_eq!(parse_pasted_line("hello world"), Err(AddError::NotAKey));
-        assert_eq!(
-            parse_pasted_line("ssh-ed25519 not-base64 comment"),
-            Err(AddError::NotAKey)
-        );
-
-        let mut file = KeyFile::parse("");
-        let key = parse_pasted_line(KEY_A).unwrap();
-        file.push(&key).unwrap();
-        assert_eq!(file.push(&key), Err(AddError::Duplicate));
-    }
-
-    #[test]
-    fn disabled_keys_stay_inert_for_sshd() {
-        let mut file = KeyFile::parse(&format!("{KEY_A}\n"));
-        file.set_enabled(0, false);
-        let rendered = file.render();
-        assert!(rendered.starts_with('#'));
-        assert_eq!(rendered.lines().count(), 1);
     }
 }
