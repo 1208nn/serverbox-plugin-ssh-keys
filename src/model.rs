@@ -218,6 +218,20 @@ fn tokenize(text: &str) -> Vec<String> {
     out
 }
 
+pub fn short_fingerprint(fingerprint: &str) -> String {
+    let digest = fingerprint.strip_prefix("SHA256:").unwrap_or(fingerprint);
+    format!("SHA256:{}…", digest.chars().take(16).collect::<String>())
+}
+
+pub fn valid_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,5 +308,22 @@ mod tests {
         assert!(!file.lines[0].raw.starts_with(DISABLED_PREFIX));
         assert!(file.delete(0));
         assert!(file.lines.is_empty());
+    }
+
+    #[test]
+    fn user_names_that_could_break_the_shell_script_are_rejected() {
+        assert!(valid_user("deploy"));
+        assert!(valid_user("user.name"));
+        for bad in ["", "-rf", "a b", "x;rm -rf /", "user\nroot"] {
+            assert!(!valid_user(bad));
+        }
+    }
+
+    #[test]
+    fn short_fingerprint_keeps_a_stable_prefix() {
+        assert_eq!(
+            short_fingerprint("SHA256:abcdefghijklmnopqrstuvwxyz"),
+            "SHA256:abcdefghijklmnop…"
+        );
     }
 }

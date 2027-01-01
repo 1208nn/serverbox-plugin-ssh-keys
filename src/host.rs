@@ -1,12 +1,11 @@
-use crate::model::{AddError, KeyFile, Kind, parse_pasted_line};
-use crate::strings::T;
+use crate::l10n::L10n;
+use crate::model::{AddError, KeyFile, Kind, parse_pasted_line, short_fingerprint, valid_user};
 use crate::ui::{build_card, build_spec};
-use crate::{short_fingerprint, valid_user};
 use bindings::sbm::app::{
-    host, root, shell, store,
+    host, root, shell,
     types::{Error, Output},
 };
-use sbm_plugin_sdk::{UiActionResult, UiTone, i18n::Lang};
+use sbm_plugin_sdk::{Payload, UiActionResult, UiTone, i18n::Lang};
 use serde_json::{Value, json};
 
 const CACHE_BUCKET: &str = "cache";
@@ -93,6 +92,8 @@ mod bindings {
     });
 }
 
+sbm_plugin_sdk::define_store!(mod kv, super::bindings::sbm::app::store, super::bindings::sbm::app::types::Error);
+
 fn checked(out: Result<Output, Error>) -> Result<Output, String> {
     let out = out.map_err(|e| format!("{e:?}"))?;
     if out.status == 0 {
@@ -124,26 +125,24 @@ fn write_keys(user: Option<&str>, text: &str) -> Result<(), String> {
 }
 
 fn stored_account() -> Option<String> {
-    store::get(UI_BUCKET, ACCOUNT_KEY)
+    kv::bucket(UI_BUCKET)
+        .get_string(ACCOUNT_KEY)
         .ok()
         .flatten()
-        .and_then(|v| String::from_utf8(v).ok())
         .filter(|v| valid_user(v))
 }
 
 fn cache_summary(file: &KeyFile) {
     let (total, enabled) = file.stats();
-    let value = json!({ "total": total, "enabled": enabled }).to_string();
-    let _ = store::set(CACHE_BUCKET, SUMMARY_KEY, value.as_bytes(), None);
+    let _ = kv::bucket(CACHE_BUCKET).set_json(SUMMARY_KEY, &[total, enabled]);
 }
 
 fn cached_summary() -> Option<(usize, usize)> {
-    let raw = store::get(CACHE_BUCKET, SUMMARY_KEY).ok()??;
-    let value: Value = serde_json::from_slice(&raw).ok()?;
-    Some((
-        value.get("total")?.as_u64()? as usize,
-        value.get("enabled")?.as_u64()? as usize,
-    ))
+    kv::bucket(CACHE_BUCKET)
+        .get_json::<[usize; 2]>(SUMMARY_KEY)
+        .ok()
+        .flatten()
+        .map(|[total, enabled]| (total, enabled))
 }
 
 /// `(current user, [(name, home)])` for every account that owns a home.
@@ -167,7 +166,7 @@ fn list_accounts() -> (String, Vec<(String, String)>) {
     (who, users)
 }
 
-fn own_label(who: &str, t: &T) -> String {
+fn own_label(who: &str, t: &L10n) -> String {
     if who.is_empty() {
         t.this_account().to_string()
     } else {
@@ -175,7 +174,7 @@ fn own_label(who: &str, t: &T) -> String {
     }
 }
 
-fn user_rows(who: &str, users: &[(String, String)], t: &T) -> Vec<Value> {
+fn user_rows(who: &str, users: &[(String, String)], t: &L10n) -> Vec<Value> {
     let mut rows = vec![json!({
         "id": "",
         "name": "",
@@ -193,7 +192,7 @@ fn user_rows(who: &str, users: &[(String, String)], t: &T) -> Vec<Value> {
     rows
 }
 
-fn key_rows(file: &KeyFile, t: &T) -> Vec<Value> {
+fn key_rows(file: &KeyFile, t: &L10n) -> Vec<Value> {
     file.lines
         .iter()
         .enumerate()
@@ -218,7 +217,7 @@ fn key_rows(file: &KeyFile, t: &T) -> Vec<Value> {
         .collect()
 }
 
-fn snapshot(res: UiActionResult, file: &KeyFile, exists: bool, t: &T) -> UiActionResult {
+fn snapshot(res: UiActionResult, file: &KeyFile, exists: bool, t: &L10n) -> UiActionResult {
     let (total, enabled) = file.stats();
     res.set("status", if exists { "ready" } else { "missing" })
         .set("rows", json!(key_rows(file, t)))
@@ -231,15 +230,15 @@ fn fail(message: impl Into<String>) -> UiActionResult {
     UiActionResult::new().toast(UiTone::Danger, message)
 }
 
-fn stale(t: &T) -> UiActionResult {
+fn stale(t: &L10n) -> UiActionResult {
     fail(t.stale())
 }
 
 fn arg_usize(args: &Value, key: &str) -> Option<usize> {
-    args.get(key).and_then(Value::as_str)?.parse().ok()
+    Payload(args).opt_str(key)?.parse().ok()
 }
 
-fn account_label(user: Option<&str>, who: &str, users: &[(String, String)], t: &T) -> String {
+fn account_label(user: Option<&str>, who: &str, users: &[(String, String)], t: &L10n) -> String {
     match user {
         None => own_label(who, t),
         Some(user) => match users.iter().find(|(name, _)| name == user) {
@@ -249,7 +248,7 @@ fn account_label(user: Option<&str>, who: &str, users: &[(String, String)], t: &
     }
 }
 
-fn refresh(t: &T) -> Result<UiActionResult, Error> {
+fn refresh(t: &L10n) -> Result<UiActionResult, Error> {
     let src = stored_account();
     let (who, users) = list_accounts();
     let res = UiActionResult::new()
@@ -283,7 +282,7 @@ fn refresh(t: &T) -> Result<UiActionResult, Error> {
 
 /// Reads the active account's file, applies `mutate`, writes it back, and
 /// returns a fresh snapshot with a success toast.
-fn edit<F>(t: &T, ok: &str, mutate: F) -> Result<UiActionResult, Error>
+fn edit<F>(t: &L10n, ok: &str, mutate: F) -> Result<UiActionResult, Error>
 where
     F: FnOnce(&mut KeyFile) -> Result<(), UiActionResult>,
 {
@@ -302,13 +301,21 @@ where
     Ok(snapshot(UiActionResult::new(), &file, true, t).toast(UiTone::Success, ok))
 }
 
-fn add_fail(t: &T, err: AddError) -> UiActionResult {
-    let text = t.add_error(err);
+fn add_error(t: &L10n, err: AddError) -> &'static str {
+    match err {
+        AddError::Empty => t.empty_key(),
+        AddError::NotAKey => t.not_a_key(),
+        AddError::Duplicate => t.duplicate_key(),
+    }
+}
+
+fn add_fail(t: &L10n, err: AddError) -> UiActionResult {
+    let text = add_error(t, err);
     UiActionResult::new().set("addError", text).toast(UiTone::Danger, text)
 }
 
-fn add_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-    let draft = args.get("draftKey").and_then(Value::as_str).unwrap_or_default();
+fn add_key(args: &Value, t: &L10n) -> Result<UiActionResult, Error> {
+    let draft = Payload(args).str("draftKey");
     let keys = draft
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -328,27 +335,27 @@ fn add_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
     .close_sheet())
 }
 
-fn set_enabled(index: Option<usize>, enabled: bool, t: &T) -> Result<UiActionResult, Error> {
+fn set_enabled(index: Option<usize>, enabled: bool, t: &L10n) -> Result<UiActionResult, Error> {
     let Some(index) = index else {
         return Ok(stale(t));
     };
-    let ok = if enabled { t.enable() } else { t.disable() };
+    let ok = if enabled { t.common().enable() } else { t.common().disable() };
     edit(t, ok, |file| {
         if file.set_enabled(index, enabled) { Ok(()) } else { Err(stale(t)) }
     })
 }
 
-fn toggle_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-    let enabled = args.get("value").and_then(Value::as_bool).unwrap_or(false);
+fn toggle_key(args: &Value, t: &L10n) -> Result<UiActionResult, Error> {
+    let enabled = Payload(args).bool("value");
     set_enabled(arg_usize(args, "line"), enabled, t)
 }
 
-fn toggle_selected(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-    let enabled = args.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+fn toggle_selected(args: &Value, t: &L10n) -> Result<UiActionResult, Error> {
+    let enabled = Payload(args).bool("enabled");
     Ok(set_enabled(arg_usize(args, "selectedId"), enabled, t)?.close_sheet())
 }
 
-fn delete_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
+fn delete_key(args: &Value, t: &L10n) -> Result<UiActionResult, Error> {
     let Some(index) = arg_usize(args, "line") else {
         return Ok(stale(t));
     };
@@ -357,17 +364,17 @@ fn delete_key(args: &Value, t: &T) -> Result<UiActionResult, Error> {
     })
 }
 
-fn set_account(args: &Value, t: &T) -> Result<UiActionResult, Error> {
-    let account = args.get("account").and_then(Value::as_str).unwrap_or_default();
+fn set_account(args: &Value, t: &L10n) -> Result<UiActionResult, Error> {
+    let account = Payload(args).str("account");
     if !account.is_empty() && !valid_user(account) {
         return Ok(UiActionResult::new());
     }
-    let _ = store::set(UI_BUCKET, ACCOUNT_KEY, account.as_bytes(), None);
+    let _ = kv::bucket(UI_BUCKET).set(ACCOUNT_KEY, account.as_bytes());
     Ok(refresh(t)?.close_sheet())
 }
 
 fn handle(action: &str, payload: &str) -> Result<UiActionResult, Error> {
-    let t = T(Lang::from_tag(&host::locale()));
+    let t = L10n(Lang::from_tag(&host::locale()));
     let args: Value = serde_json::from_str(payload).unwrap_or_default();
     match action {
         "refresh" => refresh(&t),
@@ -396,7 +403,7 @@ impl bindings::exports::sbm::app::ui::Guest for Plugin {
     }
 
     fn card() -> Result<String, Error> {
-        let t = T(Lang::from_tag(&host::locale()));
+        let t = L10n(Lang::from_tag(&host::locale()));
         serde_json::to_string(&build_card(&t, cached_summary()))
             .map_err(|e| Error::Internal(e.to_string()))
     }

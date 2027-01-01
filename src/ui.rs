@@ -1,4 +1,4 @@
-use crate::strings::T;
+use crate::l10n::L10n;
 use sbm_plugin_sdk::{
     UiActionSpec, UiConfirmSpec, UiDerived, UiDerivedOp, UiFabSpec, UiHeaderAction,
     UiItemMenuAction, UiNode, UiOption, UiSheetSpec, UiSpec, UiTone,
@@ -7,7 +7,8 @@ use sbm_plugin_sdk::{
 use serde_json::json;
 
 pub(crate) fn build_spec(lang: Lang) -> UiSpec {
-    let t = T(lang);
+    let t = L10n(lang);
+    let c = t.common();
 
     // A one-row list keeps the account label dynamic and tappable.
     let account_row = UiNode::item_list("account_row", "accountRows", "id", "title")
@@ -18,9 +19,9 @@ pub(crate) fn build_spec(lang: Lang) -> UiSpec {
     let stats = UiNode::row(
         12.0,
         vec![
-            UiNode::stat(t.enabled()).value_key("enabledCount").tone(UiTone::Success).build(),
-            UiNode::stat(t.disabled()).value_key("disabledCount").tone(UiTone::Warning).build(),
-            UiNode::stat(t.total()).value_key("totalCount").build(),
+            UiNode::stat(c.enabled()).value_key("enabledCount").tone(UiTone::Success).build(),
+            UiNode::stat(c.disabled()).value_key("disabledCount").tone(UiTone::Warning).build(),
+            UiNode::stat(c.total()).value_key("totalCount").build(),
         ],
     );
 
@@ -53,11 +54,11 @@ pub(crate) fn build_spec(lang: Lang) -> UiSpec {
         .menu_action(UiItemMenuAction::new(t.copy(), UiActionSpec::copy("{{raw}}")).icon("copy"))
         .menu_action(
             UiItemMenuAction::new(
-                t.delete(),
+                c.delete(),
                 UiActionSpec::remote("delete_key")
                     .with_from_row("line", "id")
                     .with_confirm(UiConfirmSpec::new(t.delete_title(), t.delete_body())
-                        .confirm_label(t.delete()).destructive(true)),
+                        .confirm_label(c.delete()).destructive(true)),
             )
             .icon("delete").destructive(true),
         )
@@ -71,9 +72,9 @@ pub(crate) fn build_spec(lang: Lang) -> UiSpec {
         missing_banner,
         UiNode::search_bar("keys_search", "query", t.search()),
         UiNode::chip_group("state_filter", vec![
-            UiOption::new("all", t.all()),
-            UiOption::new("on", t.enabled()),
-            UiOption::new("off", t.disabled()),
+            UiOption::new("all", c.all()),
+            UiOption::new("on", c.enabled()),
+            UiOption::new("off", c.disabled()),
         ])
         .bind("filter")
         .build(),
@@ -112,7 +113,7 @@ pub(crate) fn build_spec(lang: Lang) -> UiSpec {
     .refresh_action("refresh")
     .header_action(UiHeaderAction::new(
         "refresh",
-        t.refresh(),
+        c.refresh(),
         "refresh",
         UiActionSpec::remote("refresh"),
     ))
@@ -134,7 +135,8 @@ fn toggle_button(id: &str, label: &str, target: bool) -> UiNode {
         .build()
 }
 
-fn key_detail_sheet(t: &T) -> UiSheetSpec {
+fn key_detail_sheet(t: &L10n) -> UiSheetSpec {
+    let c = t.common();
     let body = UiNode::column(10.0, vec![
         UiNode::text("").text_key("selTitle").style("titleMedium").build(),
         UiNode::text("").text_key("selMeta").tone(UiTone::Neutral).build(),
@@ -147,25 +149,26 @@ fn key_detail_sheet(t: &T) -> UiSheetSpec {
             UiNode::button("sel_copy", t.copy())
                 .icon("copy").action(UiActionSpec::copy("{{selRaw}}")).build(),
             UiNode::cond("selEnabled").truthy(true)
-                .then(vec![toggle_button("sel_disable", t.disable(), false)])
-                .otherwise(vec![toggle_button("sel_enable", t.enable(), true)])
+                .then(vec![toggle_button("sel_disable", c.disable(), false)])
+                .otherwise(vec![toggle_button("sel_enable", c.enable(), true)])
                 .build(),
         ]),
     ]);
-    UiSheetSpec::new(t.details(), body)
+    UiSheetSpec::new(c.details(), body)
 }
 
-fn add_key_sheet(t: &T) -> UiSheetSpec {
+fn add_key_sheet(t: &L10n) -> UiSheetSpec {
+    let c = t.common();
     let body = UiNode::column(10.0, vec![
         UiNode::text(t.add_hint()).build(),
         UiNode::input("draft_key").label(t.public_key()).placeholder("ssh-ed25519 AAAA... user@host").bind("draftKey").build(),
         UiNode::text("").text_key("addError").tone(UiTone::Danger).build(),
     ]);
     UiSheetSpec::new(t.add(), body)
-        .submit(t.save(), UiActionSpec::remote("add_key").with_send_keys(["draftKey"]))
+        .submit(c.save(), UiActionSpec::remote("add_key").with_send_keys(["draftKey"]))
 }
 
-fn account_sheet(t: &T) -> UiSheetSpec {
+fn account_sheet(t: &L10n) -> UiSheetSpec {
     let body = UiNode::item_list("account_list", "userRows", "id", "title")
         .subtitle_field("subtitle")
         .subtitle_monospace(true)
@@ -176,17 +179,20 @@ fn account_sheet(t: &T) -> UiSheetSpec {
     UiSheetSpec::new(t.switch_account(), body)
 }
 
-pub(crate) fn build_card(t: &T, summary: Option<(usize, usize)>) -> UiNode {
-    let body = match summary {
-        Some((total, enabled)) => format!(
-            "{} · {} {} / {} {}",
-            t.this_account(),
-            enabled,
-            t.enabled(),
-            total - enabled,
-            t.disabled()
-        ),
-        None => t.load_hint().to_string(),
+pub(crate) fn build_card(t: &L10n, summary: Option<(usize, usize)>) -> UiNode {
+    let Some((total, enabled)) = summary else {
+        return UiNode::hidden();
     };
-    UiNode::card(Some(t.title()), vec![UiNode::text(body).build()])
+    let c = t.common();
+    UiNode::card(
+        Some(t.title()),
+        vec![UiNode::row(
+            12.0,
+            vec![
+                UiNode::stat(c.enabled()).value(enabled.to_string()).tone(UiTone::Success).build(),
+                UiNode::stat(c.disabled()).value((total - enabled).to_string()).tone(UiTone::Warning).build(),
+                UiNode::stat(c.total()).value(total.to_string()).build(),
+            ],
+        )],
+    )
 }

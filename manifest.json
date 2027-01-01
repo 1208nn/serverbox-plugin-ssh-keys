@@ -7,11 +7,40 @@
   "title": {
     "en": "SSH Keys",
     "zh": "SSH 密钥",
-    "zh-TW": "SSH 金鑰"
+    "zh-TW": "SSH 金鑰",
+    "az": "SSH açarları",
+    "de": "SSH-Schlüssel",
+    "es": "Claves SSH",
+    "fa": "کلیدهای SSH",
+    "fr": "Clés SSH",
+    "id": "Kunci SSH",
+    "it": "Chiavi SSH",
+    "ja": "SSH キー",
+    "ko": "SSH 키",
+    "nl": "SSH-sleutels",
+    "pt": "Chaves SSH",
+    "ru": "SSH-ключи",
+    "tr": "SSH Anahtarları",
+    "uk": "SSH-ключі"
   },
   "description": {
     "en": "Review, add, disable and remove SSH authorized_keys for the login account or another local account.",
-    "zh": "查看、添加、禁用和删除当前账号或其他本地账号的 SSH authorized_keys。"
+    "zh": "查看、添加、禁用和删除当前账号或其他本地账号的 SSH authorized_keys。",
+    "zh-TW": "檢視、新增、停用和刪除目前帳號或其他本機帳號的 SSH authorized_keys。",
+    "az": "Giriş hesabı və ya başqa yerli hesab üçün SSH authorized_keys-i nəzərdən keçirin, əlavə edin, deaktiv edin və silin.",
+    "de": "SSH authorized_keys für das Anmeldekonto oder ein anderes lokales Konto prüfen, hinzufügen, deaktivieren und entfernen.",
+    "es": "Revisa, añade, desactiva y elimina SSH authorized_keys para la cuenta de inicio de sesión u otra cuenta local.",
+    "fa": "بررسی، افزودن، غیرفعال‌سازی و حذف SSH authorized_keys برای حساب ورود یا حساب محلی دیگر.",
+    "fr": "Consultez, ajoutez, désactivez et supprimez les SSH authorized_keys du compte de connexion ou d'un autre compte local.",
+    "id": "Tinjau, tambah, nonaktifkan, dan hapus SSH authorized_keys untuk akun login atau akun lokal lain.",
+    "it": "Consulta, aggiungi, disattiva e rimuovi SSH authorized_keys per l'account di accesso o un altro account locale.",
+    "ja": "ログインアカウントまたは別のローカルアカウントの SSH authorized_keys を確認、追加、無効化、削除します。",
+    "ko": "로그인 계정 또는 다른 로컬 계정의 SSH authorized_keys를 검토, 추가, 비활성화 및 제거합니다.",
+    "nl": "Bekijk, voeg toe, schakel uit en verwijder SSH authorized_keys voor het aanmeldaccount of een ander lokaal account.",
+    "pt": "Revise, adicione, desative e remova SSH authorized_keys da conta de login ou de outra conta local.",
+    "ru": "Просматривайте, добавляйте, отключайте и удаляйте SSH authorized_keys для учётной записи входа или другой локальной учётной записи.",
+    "tr": "Oturum açma hesabı veya başka bir yerel hesap için SSH authorized_keys kayıtlarını görüntüleyin, ekleyin, devre dışı bırakın ve kaldırın.",
+    "uk": "Переглядайте, додавайте, вимикайте та видаляйте SSH authorized_keys для облікового запису входу або іншого локального облікового запису."
   },
   "glyph": "shield",
   "tone": "teal",
@@ -28,7 +57,6 @@
   "os": [
     "linux",
     "macos",
-    "darwin",
     "freebsd",
     "bsd"
   ],
