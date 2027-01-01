@@ -13,7 +13,7 @@
     "en": "Review, add, disable and remove SSH authorized_keys for the login account or another local account.",
     "zh": "查看、添加、禁用和删除当前账号或其他本地账号的 SSH authorized_keys。"
   },
-  "glyph": "vpn_key",
+  "glyph": "shield",
   "tone": "teal",
   "permissions": [
     "process",

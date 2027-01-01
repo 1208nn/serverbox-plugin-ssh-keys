@@ -237,7 +237,7 @@ fn build_spec(lang: Lang) -> UiSpec {
                 .with_from_row("selEnabled", "enabled"),
         )
         .menu_action(
-            UiItemMenuAction::new(t.copy(), UiActionSpec::copy("{{raw}}")).icon("content_copy"),
+            UiItemMenuAction::new(t.copy(), UiActionSpec::copy("{{raw}}")).icon("copy"),
         )
         .menu_action(
             UiItemMenuAction::new(
@@ -254,7 +254,7 @@ fn build_spec(lang: Lang) -> UiSpec {
             .destructive(true),
         )
         .empty_text(t.no_keys())
-        .empty_icon("vpn_key")
+        .empty_icon("key")
         .build();
 
     let root = UiNode::column(
@@ -360,7 +360,7 @@ fn key_detail_sheet(t: &T) -> UiSheetSpec {
                 8.0,
                 vec![
                     UiNode::button("sel_copy", t.copy())
-                        .icon("content_copy")
+                        .icon("copy")
                         .action(UiActionSpec::copy("{{selRaw}}"))
                         .build(),
                     UiNode::cond("selEnabled")
