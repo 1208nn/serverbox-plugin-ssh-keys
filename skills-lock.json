@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "serverbox-plugin": {
+      "commit": "8508da70f282682e3778e94eca1f09a6ac1ceeb1",
+      "computedHash": "f68e9d7f564c0724bf2c0b5b8c2996723755c25a7da47d46680a55b50278a42f",
+      "skillPath": ".claude/skills/serverbox-plugin/SKILL.md",
+      "source": "lollipopkit/ServerBox",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
